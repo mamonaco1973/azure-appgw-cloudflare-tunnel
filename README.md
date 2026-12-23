@@ -126,10 +126,14 @@ gateway listener. The ACME provider reads the Cloudflare token from the
 environment (`apply.sh` sets `CLOUDFLARE_DNS_API_TOKEN`), so the token
 never lands in Terraform state.
 
-> Let's Encrypt issues at most **5 certificates for the same name in 7
-> days**. Every apply issues one per site, so rebuilding the lab more
-> than four or five times in a week needs other site names
-> (`var.sites`).
+Let's Encrypt issues at most **5 certificates for the same set of names
+in 7 days**, and every apply gets a new one per site. To stay clear of
+that, each certificate also carries a throwaway name,
+`<random hex>.<site>.<zone>`, new on every build, so no two builds ask
+for the same set. Nothing connects to that name and it needs no DNS
+record; the site's own name is still the one `cloudflared` checks. The
+remaining limit is 50 certificates a week for the whole domain, about 25
+builds.
 
 ### Entra ID as the Access login
 

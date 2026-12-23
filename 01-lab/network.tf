@@ -168,14 +168,14 @@ resource "azurerm_network_security_group" "vms" {
   tags                = local.tags
 
   security_rule {
-    name                       = "https-from-appgw"
-    priority                   = 100
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "443"
-    source_address_prefix      = azurerm_subnet.appgw.address_prefixes[0]
+    name                   = "https-from-appgw"
+    priority               = 100
+    direction              = "Inbound"
+    access                 = "Allow"
+    protocol               = "Tcp"
+    source_port_range      = "*"
+    destination_port_range = "443"
+    source_address_prefix  = azurerm_subnet.appgw.address_prefixes[0]
     destination_address_prefixes = [
       for s in local.sites : "${s.backend_ip}/32"
     ]

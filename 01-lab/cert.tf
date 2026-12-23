@@ -22,9 +22,15 @@
 # from the environment (apply.sh sets it from CLOUDFLARE_API_TOKEN), so
 # the token never lands in state.
 #
-# Let's Encrypt allows 5 certificates for the same name in 7 days. Each
-# apply issues one per site; rebuilding more often than that needs other
-# site names (var.sites).
+# Let's Encrypt allows 5 certificates for the same SET of names in 7
+# days, and every apply issues a new one per site. So each certificate
+# also carries a throwaway name, <random hex>.<site>.<zone>, new on every
+# build: no two builds ask for the same set, and the lab can be rebuilt
+# as often as needed. The extra name needs no DNS record of its own (the
+# DNS-01 TXT record is written and removed during issuance), and nothing
+# ever connects to it; the site's own name is still the common name that
+# cloudflared checks. The one limit left is 50 certificates a week for the
+# whole registered domain.
 # ==============================================================================
 
 provider "acme" {
@@ -49,13 +55,20 @@ resource "random_password" "pfx" {
   special  = false
 }
 
+# The throwaway name's label: a new value per build, so a new name set.
+resource "random_id" "cert_name" {
+  for_each    = local.sites
+  byte_length = 3
+}
+
 resource "acme_certificate" "site" {
   for_each = local.sites
 
-  account_key_pem          = acme_registration.lab.account_key_pem
-  common_name              = each.value.fqdn
-  key_type                 = "RSA2048"
-  certificate_p12_password = random_password.pfx[each.key].result
+  account_key_pem           = acme_registration.lab.account_key_pem
+  common_name               = each.value.fqdn
+  subject_alternative_names = ["${random_id.cert_name[each.key].hex}.${each.value.fqdn}"]
+  key_type                  = "RSA2048"
+  certificate_p12_password  = random_password.pfx[each.key].result
 
   # Cloudflare's public resolver sees a new record in a Cloudflare zone
   # at once, so the propagation check does not wait on a stale cache.
