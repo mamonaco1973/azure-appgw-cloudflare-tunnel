@@ -148,6 +148,17 @@ The Access policy then includes **Azure AD group = the `allowed` group's
 object ID**. `denied@` has a working Entra account and signs in fine;
 Access refuses it with *"That account does not have access."*
 
+**MFA.** A tenant with security defaults on (the default for new
+tenants) makes every account register an MFA method at its first sign-in,
+and Microsoft no longer offers "Skip for now". `signin.py` does what a
+person would: it picks *Set up a different authentication app*, opens
+*Can't scan the QR code?*, keeps the secret key in
+`keys/totp-<user object id>` (git-ignored, mode 600), and types a code it
+computes itself (RFC 6238). Later sign-ins type a fresh code whenever
+Entra asks for one. `destroy.sh` deletes the secret files with the users.
+To sign in by hand as a lab user, add that secret to any authenticator
+app.
+
 The service principal that runs Terraform needs a directory role that can
 create app registrations, users and groups and grant consent (Global
 Administrator, or Application Administrator + User Administrator +
@@ -184,10 +195,21 @@ minutes. On destroy the vault is deleted **and purged** from soft delete.
 
 | Where | Inbound allowed |
 |---|---|
-| appgw subnet NSG | 443 from the connector's address only |
+| appgw subnet NSG | 443 from the connector's address only (to the subnet: the gateway's instances, not just 10.0.0.10) |
 | vms subnet NSG | 443 from the appgw subnet to the backends; 22 from the connector to the SFTP server |
-| both | a `deny-rest-of-vnet` rule at 4000; Azure's default `AllowAzureLoadBalancerInBound` for health probes |
+| both | `AzureLoadBalancer` (platform health probes) at 200, then `deny-rest-of-vnet` at 4000 |
 | public IPs | one, on the NAT gateway: outbound only |
+
+Two things that look optional and are not:
+
+* **The `AzureLoadBalancer` allow above the deny.** Azure's own default
+  rule for the probes sits at 65001, below any deny you add. Without the
+  probes, a private-only gateway's frontend drops every connection
+  (`cloudflared` logs `context canceled`, the sites time out) even though
+  the backend health page says *Healthy*.
+* **The appgw subnet as the 443 destination.** A rule whose destination
+  is only the frontend IP never matches: the traffic is evaluated against
+  the gateway's instance addresses.
 
 ## Prerequisites
 
@@ -217,8 +239,9 @@ Set your zone in `lab.env`.
 ./apply.sh
 ```
 
-Build time: **TBD** on a fresh subscription; the Application Gateway is
-most of it.
+Build time: about **19 minutes** for the whole `./apply.sh` on a fresh
+subscription, validate included (68 resources). The Application Gateway
+is most of it. `./destroy.sh` takes about 11 minutes.
 
 ## Validate
 
@@ -227,8 +250,39 @@ most of it.
 ```
 
 ```
-TBD
+#  Check                 Result                                           Status
+-- --------------------  -----------------------------------------------  ------
+1  azure-site1 record    proxied CNAME -> 25e1f703....cfargotunnel.com    PASS
+2  azure-site1 certificate Let's Encrypt, on the azure-site1 listener       PASS
+3  azure-site1 backend   10.0.1.10 Healthy (HTTPS, lab CA checked)        PASS
+4  azure-site1 /healthz  public 200 (agw-cft-azure-site1), /healthz/x 403 PASS
+5  azure-site2 record    proxied CNAME -> 25e1f703....cfargotunnel.com    PASS
+6  azure-site2 certificate Let's Encrypt, on the azure-site2 listener       PASS
+7  azure-site2 backend   10.0.1.11 Healthy (HTTPS, lab CA checked)        PASS
+8  azure-site2 /healthz  public 200 (agw-cft-azure-site2), /healthz/x 403 PASS
+9  Private gateway       only frontend: private 10.0.0.10:443             PASS
+10 Public IPs            1: 168.62.62.198 on the NAT gateway (outbound)   PASS
+11 No inbound            2 NSGs: no allow from the internet               PASS
+12 Tunnel                healthy, 4 conns, 3 names, one tunnel            PASS
+13 Token in Key Vault    agw-cft-kv-5f566c/tunnel-token, connector: get o PASS
+14 Access gate           azure-site1 azure-site2 -> 302 to bold-violet-21 PASS
+15 From the VNet         from 168.62.62.198: both sites 200, no sign-in   PASS
+16 Login page            Entra ID sign-in, tenant 2125a2f5...             PASS
+17 Entra group           "allowed" = {allowed@}, denied@ not in it        PASS
+18 allowed -> azure-site1 azure-site1 page as allowed@, gw->backend TLSv1. PASS
+19 allowed -> azure-site2 azure-site2 page, no password (single sign-on)   PASS
+20 denied                signed in to Entra, Access: no access            PASS
+21 sftp record + ILB     CNAME -> tunnel, ILB 10.0.1.100:22 -> sftp VM    PASS
+22 SFTP login            key login, put + ls in /upload, / = {upload}     PASS
+23 SFTP no shell         refused: "This service allows sftp ... only"     PASS
+24 SFTP needs Access     no token: 302 to the Access sign-in              PASS
+25 Key exchange          X25519MLKEM768 at the edge                       PASS
+
+NOTE: All 25 checks passed.
 ```
+
+The first run registers an authenticator app for each lab user (see
+*MFA* above), which adds a minute.
 
 ## Teardown
 
