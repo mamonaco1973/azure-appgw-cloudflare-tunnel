@@ -1,0 +1,19 @@
+.terraform
+*.tfstate
+*.tfstate.backup
+*.terraform.lock.hcl
+*.terraform.*
+*.pem
+*.pfx
+
+__pycache__/
+*.pyc
+
+# Timestamped backups from terraform state mv/rm (contain secrets)
+*.tfstate.*
+
+# The SFTP user's key pair, made by apply.sh. Never commit it.
+keys/
+
+# Playwright and its headless Chromium, made by check_env.sh.
+.venv/
